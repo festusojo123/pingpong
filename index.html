@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2 Player WebSocket Game</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            margin: 20px;
+        }
+        #status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            background: #f0f0f0;
+        }
+        #gameCanvas {
+            border: 2px solid #333;
+            display: block;
+            margin: 20px auto;
+            background: #1a1a1a;
+        }
+        #instructions {
+            margin: 20px 0;
+            font-size: 14px;
+        }
+        #scoreboard {
+            margin: 20px auto;
+            font-size: 24px;
+            font-weight: bold;
+        }
+        #errorLog {
+            margin: 20px auto;
+            max-width: 600px;
+            height: 100px;
+            overflow-y: auto;
+            border: 1px solid #ccc;
+            padding: 10px;
+            text-align: left;
+            background: #fff;
+        }
+        .error {
+            color: #d32f2f;
+            margin: 5px 0;
+        }
+        .point-scored {
+            color: #2e7d32;
+            margin: 5px 0;
+            font-weight: bold;
+        }
+        .player1 { color: blue; }
+        .player2 { color: red; }
+    </style>
+</head>
+<body>
+    <h1>Ping Pong Game</h1>
+    <div id="status">Connecting...</div>
+    <div id="scoreboard">Player 1: 0 | Player 2: 0</div>
+    <div id="instructions">Use W/S to move your paddle up/down</div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div id="errorLog"></div>
+
+    <script>
+        const ws = new WebSocket('ws://localhost:8765');
+        const statusDiv = document.getElementById('status');
+        const scoreboard = document.getElementById('scoreboard');
+        const errorLog = document.getElementById('errorLog');
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        let playerNumber = 0;
+        let playerCount = 0;
+        let ballPosition = { x: 400, y: 300 };
+        let paddlePositions = { 1: {x: 20, y: 250}, 2: {x: 765, y: 250} };
+        let scores = { 1: 0, 2: 0 };
+
+        const PADDLE_WIDTH = 15;
+        const PADDLE_HEIGHT = 100;
+        const BALL_RADIUS = 10;
+
+        // Update scoreboard display
+        function updateScoreboard() {
+            scoreboard.textContent = `Player 1: ${scores[1]} | Player 2: ${scores[2]}`;
+        }
+
+        // Log error messages
+        function logError(message) {
+            const errorDiv = document.createElement('div');
+            errorDiv.className = 'error';
+            errorDiv.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+            errorLog.appendChild(errorDiv);
+            errorLog.scrollTop = errorLog.scrollHeight;
+        }
+
+        // Log point scored
+        function logPoint(message) {
+            const pointDiv = document.createElement('div');
+            pointDiv.className = 'point-scored';
+            pointDiv.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+            errorLog.appendChild(pointDiv);
+            errorLog.scrollTop = errorLog.scrollHeight;
+        }
+
+        // Draw the game
+        function drawGame() {
+            // Clear canvas
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw center line
+            ctx.strokeStyle = '#444';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Draw Player 1 paddle
+            ctx.fillStyle = '#4a90e2';
+            ctx.fillRect(paddlePositions[1].x, paddlePositions[1].y, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+            // Draw Player 2 paddle
+            ctx.fillStyle = '#e74c3c';
+            ctx.fillRect(paddlePositions[2].x, paddlePositions[2].y, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+            // Draw ball
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(ballPosition.x, ballPosition.y, BALL_RADIUS, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // Handle keyboard input
+        document.addEventListener('keydown', (e) => {
+            const key = e.key.toUpperCase();
+            if (['W', 'A', 'S', 'D'].includes(key)) {
+                e.preventDefault();
+                ws.send(JSON.stringify({
+                    type: 'move',
+                    direction: key
+                }));
+            }
+        });
+
+        ws.onopen = () => {
+            statusDiv.textContent = 'Connected! Waiting for player assignment...';
+        };
+
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+
+            if (data.type === 'player_assigned') {
+                playerNumber = data.player;
+                statusDiv.textContent = `You are Player ${playerNumber}`;
+                statusDiv.className = `player${playerNumber}`;
+            } else if (data.type === 'player_count') {
+                playerCount = data.count;
+                statusDiv.textContent = `You are Player ${playerNumber} | Players connected: ${playerCount}/2`;
+            } else if (data.type === 'ball_update') {
+                ballPosition = data.position;
+                drawGame();
+            } else if (data.type === 'paddle_update') {
+                paddlePositions = data.positions;
+                drawGame();
+            } else if (data.type === 'score_update') {
+                scores = data.scores;
+                updateScoreboard();
+            } else if (data.type === 'out_of_bounds') {
+                logError(`Ball went out of bounds! Player ${data.player} lost control.`);
+                logPoint(`🎉 Player ${data.scorer} scores a point!`);
+            }
+        };
+
+        ws.onerror = (error) => {
+            statusDiv.textContent = 'Connection error!';
+        };
+
+        ws.onclose = () => {
+            statusDiv.textContent = 'Disconnected';
+        };
+
+        // Initial draw
+        drawGame();
+    </script>
+</body>
+</html>
